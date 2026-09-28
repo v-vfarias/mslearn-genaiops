@@ -104,6 +104,10 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
     description: '${aiFoundryProjectName} Project'
     displayName: '${aiFoundryProjectName}Project'
   }
+  // Account children can otherwise update the account concurrently.
+  dependsOn: [
+    modelDeployments
+  ]
 }
 
 resource aiFoundryAccountCapabilityHost 'Microsoft.CognitiveServices/accounts/capabilityHosts@2025-10-01-preview' = if (enableHostedAgents) {
@@ -115,6 +119,9 @@ resource aiFoundryAccountCapabilityHost 'Microsoft.CognitiveServices/accounts/ca
     // if no BYO Net is provided
     enablePublicHostingEnvironment: true
   }
+  dependsOn: [
+    project
+  ]
 }
 
 // Create connection towards appinsights
@@ -134,9 +141,13 @@ resource appInsightConnection 'Microsoft.CognitiveServices/accounts/projects/con
       ResourceId: applicationInsights.outputs.id
     }
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 // Create additional connections from ai.yaml configuration
+@batchSize(1)
 module aiConnections './connection.bicep' = [for (connection, index) in connections: {
   name: 'connection-${connection.name}'
   params: {
@@ -150,6 +161,9 @@ module aiConnections './connection.bicep' = [for (connection, index) in connecti
     }
     apiKey: '' // API keys should be provided via secure parameters or Key Vault
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }]
 
 // Foundry User (53ca6127-db72-4b80-b1b0-d745d6d5456d) has Microsoft.CognitiveServices/* wildcard
@@ -228,6 +242,9 @@ module storage '../storage/storage.bicep' = if (hasStorageConnection) {
     aiServicesAccountName: aiAccount.name
     aiProjectName: project.name
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 // Azure Container Registry module - deploy if ACR connection is defined in ai.yaml
@@ -243,6 +260,9 @@ module acr '../host/acr.bicep' = if (hasAcrConnection) {
     aiServicesAccountName: aiAccount.name
     aiProjectName: project.name
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 // Bing Search grounding module - deploy if Bing connection is defined in ai.yaml or parameter is enabled
@@ -255,6 +275,9 @@ module bingGrounding '../search/bing_grounding.bicep' = if (hasBingConnection) {
     aiServicesAccountName: aiAccount.name
     aiProjectName: project.name
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 // Bing Custom Search grounding module - deploy if custom Bing connection is defined in ai.yaml or parameter is enabled
@@ -267,6 +290,9 @@ module bingCustomGrounding '../search/bing_custom_grounding.bicep' = if (hasBing
     aiServicesAccountName: aiAccount.name
     aiProjectName: project.name
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 // Azure AI Search module - deploy if search connection is defined in ai.yaml
@@ -284,13 +310,16 @@ module azureAiSearch '../search/azure_ai_search.bicep' = if (hasSearchConnection
     principalType: principalType
     location: location
   }
+  dependsOn: [
+    aiFoundryAccountCapabilityHost
+  ]
 }
 
 
 // Deploy model deployments on the AI account.
 // Each entry in the `deployments` parameter becomes a real deployment that
 // can be referenced by name from the project (e.g. "gpt-5.1").
-@batchSize(1) // Deploy one at a time to avoid capacity conflicts
+@batchSize(1) // Serialize account writes; this does not reserve model capacity.
 resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [
   for deployment in (deployments ?? []): {
     parent: aiAccount

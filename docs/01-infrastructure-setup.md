@@ -3,14 +3,32 @@ lab:
     title: 'Plan and prepare a GenAIOps solution'
     description: 'Deploy Microsoft Foundry resources and configure your development environment for building generative AI applications.'
     level: 200
-    duration: 20 minutes
+    duration: 45 minutes
 ---
 
 # Set up your Microsoft Foundry project
 
-This exercise takes approximately **20 minutes**.
+Allow approximately **45 minutes** for this exercise. Azure provisioning can take longer when the service is busy.
 
 > **Note**: This lab assumes a pre-configured lab environment with Visual Studio Code, Azure CLI, and Python already installed.
+
+## Lab framing (5–10 minutes)
+
+**Scenario:** You are preparing the Trail Guide environment for a workshop. Setup must either produce verified resources or report a clear failure that your facilitator can investigate, rather than leaving you to retry indefinitely.
+
+### Outcomes
+
+By the end of the lab, you will:
+
+1. Verify that the Foundry account, project, and configured model deployments were provisioned successfully.
+1. Receive a response from your Trail Guide Agent.
+1. Save a setup record with the result, number of deployment attempts, and an evidence-based next action.
+
+### Post-workshop artifact and paths
+
+Save the setup result and a short note recording the agent test result and your next action. Do not include credentials, access tokens, or the contents of your `.env` file. A failed setup record is useful troubleshooting evidence, but does not satisfy the first two outcomes.
+
+The **Core Lab** is the required path: provision the environment, test the agent, and save your artifact. The optional starter-template comparison is a **Stretch Lab**. You can stop after Core and the close-out and still succeed.
 
 ## Introduction
 
@@ -18,7 +36,7 @@ In this exercise, you'll set up the foundational infrastructure needed for devel
 
 You'll authenticate with Azure, provision all required cloud resources, and install the necessary Python dependencies. This will prepare your environment for building AI agents and applications in subsequent labs.
 
-## Set up the environment
+## Core Lab: Set up the environment (20–40 minutes)
 
 All steps in this lab will be performed using Visual Studio Code and its integrated terminal.
 
@@ -70,18 +88,28 @@ You'll use the Azure Developer CLI to deploy all required Azure resources using 
     > az login --use-device-code
     > ```
 
-1. Provision resources:
+1. Provision resources with the [bounded setup wrapper](../scripts/setup-lab.ps1). In the repository root, replace `<subscription-id>` with the subscription ID provided for your lab:
 
     ```powershell
-    azd up
+    .\scripts\setup-lab.ps1 `
+      -EnvironmentName dev-trail-guide `
+      -SubscriptionId "<subscription-id>" `
+      -ResourceGroup rg-dev-trail-guide `
+      -Location swedencentral `
+      -InitializeEnvironment
     ```
 
-    > **Note**: If `azd up` fails because the default model deployment is unavailable in your region, update the `aiProjectDeploymentsJson` block in `infra/main.bicep` to a compatible model and rerun the command.
+    Use the environment name, resource group, and region assigned by your facilitator if they differ from the example. Keep these values unchanged on subsequent runs and omit `-InitializeEnvironment` once the environment exists. The wrapper rejects conflicting saved settings rather than silently changing them.
 
-    When prompted, provide:
-    - **Environment name** (e.g., `dev-trail-guide`) - Used to name all resources
-    - **Azure subscription** - Where resources will be created
-    - **Location** - Azure region (recommended: Sweden Central)
+    The wrapper requires Windows PowerShell 5.1 or later on Windows. Authenticate both CLIs first, as shown above. It uses the signed-in user and template resource naming by default. If your lab blocks identity lookup or uses a service principal, ask the facilitator for the correct principal object ID and type; do not guess them.
+
+    It runs `azd up` initially and retries only recognized transient **provisioning** failures with `azd provision`. It allows **three total provisioning attempts**, with increasing delays and jitter, within a default **1,800-second overall budget**. This budget is a stopping limit, not an expected setup duration. A facilitator can adjust it using `-TimeoutSeconds`.
+
+    The terminal shows progress and the path of a local JSONL setup record in `logs\setup`. The wrapper verifies account, project, and model provisioning before reporting success. It does not test agent responses.
+
+    > **Note**: If the default model deployment is unavailable in your region, ask the facilitator to select a compatible model in the `aiProjectDeploymentsJson` block in [infra/main.bicep](../infra/main.bicep). Pass its deployment name to the wrapper with `-RequiredModelDeployment "<deployment-name>"`. The wrapper does not switch models or regions automatically.
+
+    **Direct alternative:** You can still run `azd up` without the wrapper and provide the environment name, subscription, and location when prompted. This uses the same Bicep ordering but does not include the wrapper's bounded recovery or setup record. Record your attempts manually if using this path.
 
     The command deploys the Bicep templates from the `infra/` folder. You'll see output like:
 
@@ -227,6 +255,74 @@ After deployment completes, verify that all resources are accessible and your ag
 1. In the left navigation, select **Agents** to see your deployed Trail Guide Agent.
 1. Verify you can see your agent (e.g., `trail-guide`) in the list.
 
+### Save your setup artifact
+
+Save the JSONL file whose path the wrapper printed (or a manually recorded result for direct `azd up`) and add a short note:
+
+- Which account, project, and model deployment did you verify?
+- Did the agent return a response?
+- How many provisioning attempts were needed?
+- What would you do next in your environment, based on this evidence?
+
+Share only a sanitized copy with your facilitator. A successful infrastructure deployment does not, by itself, prove that authentication and model inference work; the agent interaction is the end-to-end checkpoint.
+
+## Troubleshooting setup reliability
+
+### Operation conflicts are not soft deletion
+
+For an error such as:
+
+```text
+RequestConflict: Another operation is in progress on the resource
+'.../Microsoft.CognitiveServices/accounts/...'. Please try again later.
+```
+
+Azure is reporting an overlapping operation, even if the summary suggests an existing or soft-deleted resource. A successful unchanged retry is consistent with transient contention; it does not identify which operation was responsible.
+
+The Bicep template sequences model deployments, project creation, and the optional hosted-agent capability host before creating connections. Model deployments are also serialized within their loop. This reduces overlap within this deployment, but cannot prevent other deployments, lab automation, or Azure backend operations from touching the account. It does not reserve model capacity.
+
+Do not delete or purge the account, change its name, or reset the lab as the first response. Keep the same environment and resource settings. If you use `azd up` directly, wait for the active operation to settle before retrying; do not start another command in a second terminal.
+
+### What automatic recovery does and does not cover
+
+The wrapper retries only recognized operation-in-progress conflicts, throttling (429), and temporary service-unavailable (503) errors. Nested permanent or unknown errors stop recovery. Quota/capacity allocation errors do not become retryable merely because the outer error says `ServiceUnavailable`. Read-only verification queries have their own three-try limit within the same overall budget; they do not trigger redeployment.
+
+Recovery requires sufficient access to read the target deployment and account state. With template-generated account names, the wrapper must discover the account from the current deployment or successful azd outputs. If identity, scope, or error details cannot be established safely, it stops instead of guessing. Ask the facilitator to investigate the reported limitation.
+
+After timeout or cancellation, the wrapper stops its own local child processes, **not** the Azure deployment. Azure operations may still be running. Do not immediately start another setup command; have the facilitator check the deployment first. The local environment lock prevents duplicate wrappers on the same machine, but cannot block direct `azd up` commands, another machine, or platform automation.
+
+Setup records contain selected identifiers, states, attempt/error classifications, and available correlation IDs. Full CLI output and environment files are not written to them. The records are ignored by Git, but still contain resource identifiers: review them before sharing. A `verified` event records infrastructure success; a `failure` or `stopped` event is evidence for investigation, not a successful lab outcome.
+
+| Failure | Appropriate next action |
+| --- | --- |
+| Recognized operation-in-progress conflict, throttling, or temporary service unavailability | Allow bounded recovery; stop and escalate if the recovery limit is reached. |
+| Quota or model-capacity allocation failure | Ask the facilitator to verify subscription quota and approved model/region availability. Serialization cannot supply missing capacity. |
+| Authorization or policy denial | Ask the facilitator to verify the lab identity, role assignments, and policies. Repeated deployment attempts do not repair permissions. |
+| Confirmed soft-deleted account or genuine name collision | Ask the resource owner to investigate recovery or naming. Do not automatically purge a resource. |
+| Unknown or mixed errors | Preserve sanitized error details and escalate instead of assuming the failure is transient. |
+
+### Facilitator: Request Skillable investigation
+
+Use a private support ticket rather than posting subscription details or diagnostic files publicly:
+
+> **Subject: Intermittent Azure Foundry provisioning conflicts in student lab setup**
+>
+> Students intermittently receive `RequestConflict` ("Another operation is in progress") on a `Microsoft.CognitiveServices` account during provisioning. Retrying the same environment has succeeded in observed cases, but disrupts the lab. Please correlate the failed and successful deployment operations with Azure Activity Logs and lab lifecycle automation to identify the overlapping operation and caller. Check whether startup, cleanup, subscription reuse, or policy remediation touches the account while students deploy.
+>
+> Please assess per-student resource isolation, readiness checks before students begin, staggered cohort provisioning, and whether per-student resources can be provisioned and verified before lab access. If no competing operation is visible, please escalate to Azure support with the deployment, request, and correlation IDs for resource-provider investigation.
+
+Include:
+
+- Lab profile/version and instance ID, repository commit, and azd, Azure CLI, and Bicep versions.
+- Target subscription, resource group, account, region, model/SKU, and hosted-agent setting.
+- UTC timestamps for the failure and retry, deployment names, leaf operation errors, and available request/correlation IDs.
+- Frequency across fresh/reused lab instances, concurrent student launches, attempt counts, and observed setup duration.
+- Sanitized diagnostic output only. Never attach credentials, tokens, full environment files, or unreviewed debug logs.
+
+Ask support to check cohort-wide model quotas separately from the operation conflict. More lab-VM CPU/RAM or model quota is not an established remedy for this particular error. Pre-provisioning also requires a clear resource owner: this template still manages the account when an account name is supplied, rather than treating it as read-only.
+
+Before rolling out reliability changes to a class, pilot at least five fresh lab instances and a same-environment redeployment. Compare first-attempt success, automatic recovery, manual interventions, and observed duration. Verify agent responses as well as resource provisioning. Local script and Bicep tests cannot establish Skillable or Azure availability.
+
 ## (OPTIONAL) Explore the Microsoft Foundry starter template
 
 If you have extra time and want to explore alternative project structures, you can experiment with the official Microsoft Foundry starter template.
@@ -254,7 +350,16 @@ This is a stretch exercise designed to help you understand different approaches 
 
     > **Important**: This will create additional Azure resources and may incur costs. Be sure to clean up resources when done by running `azd down`.
 
+**Observe → Compare → Decide:** Compare the setup evidence and required resources with your Core Lab. Which template would you choose for your environment, and why? Add a comparison and recommendation to your artifact; deployment of the alternative is not required.
+
+## Close-out (5 minutes)
+
+- Which outcomes did we achieve?
+- What artifact did you produce?
+- What would you do next in your environment?
+
+Share artifacts rather than only reporting that commands completed.
+
 ## Where to find other labs
 
 You can explore additional labs and exercises in the [Microsoft Foundry Learning Portal](https://ai.azure.com) or refer to the course's **lab section** for other available activities.
-
