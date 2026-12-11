@@ -10,6 +10,8 @@ lab:
 
 This exercise takes approximately **40 minutes**.
 
+Allow additional waiting time for cloud evaluations. The local run, manual workflow run, and pull request workflow run each submit a separate evaluation, which can take 15-60+ minutes.
+
 > **Note**: This lab assumes a pre-configured lab environment with Visual Studio Code, Azure CLI, and Python already installed.
 
 ## Introduction
@@ -77,10 +79,10 @@ The template deploys `gpt-5-mini` on the `GlobalStandard` SKU. Model and SKU ava
 
     ```powershell
     az login
-    az cognitiveservices model list -l swedencentral --query "[?contains(model.name,'gpt-5')].{name:model.name, ver:model.version, sku:model.skus[0].name}" -o table
+    az cognitiveservices model list -l swedencentral -o json
     ```
 
-    Note the `sku` column. A model shown only as `Standard` cannot be deployed as `GlobalStandard`.
+    Inspect the selected model's supported SKUs in the output, not just its name. The template uses `GlobalStandard`; a model offered only as `Standard` cannot be deployed with that SKU. See the [Azure CLI model-list reference](https://learn.microsoft.com/cli/azure/cognitiveservices/model#az-cognitiveservices-model-list).
 
 1. Confirm you have quota for the model you intend to use:
 
@@ -142,11 +144,12 @@ Now you'll use the Azure Developer CLI to deploy all required Azure resources.
 
     The command deploys the infrastructure from the `infra\` folder, creating:
     - **Resource Group** - Container for all resources
-    - **Foundry (AI Services)** - The hub with access to models such as GPT-5.1
+    - **Foundry (AI Services)** - The resource that hosts your judge model deployment
     - **Foundry Project** - Your workspace for creating and managing prompts
     - **Log Analytics Workspace** - Collects logs and telemetry data
     - **Application Insights** - Monitors performance and usage
-    - **Container Registry** - Created because `enableHostedAgents` defaults to `true`. This exercise does not use hosted agents; set `ENABLE_HOSTED_AGENTS=false` in your azd environment to skip it and the capability host step it provisions.
+
+    This exercise does not use container-hosted agents. The template disables their container registry and capability host by default.
 
 1. Create a `.env` file with the environment variables:
 
@@ -176,14 +179,6 @@ With your Azure resources deployed, install the required Python packages.
     ```powershell
     python -m venv .venv
     .venv\Scripts\Activate.ps1
-    ```
-
-1. Add the virtual environment to `.gitignore`.
-
-    The repository's `.gitignore` already covers `.env` and `.azure/`, but not `.venv/`, so a later `git add .` would commit the whole virtual environment:
-
-    ```powershell
-    Add-Content .gitignore "`n# Local Python environment`n.venv/`n__pycache__/"
     ```
 
 1. Install the required dependencies:
@@ -250,6 +245,8 @@ The repository includes `data/trail_guide_evaluation_dataset.jsonl` with 89 pre-
 - `response`: Agent-generated answer
 - `ground_truth`: Reference answer for accuracy comparison
 
+This is an evaluation of **saved responses**, following the [SDK dataset evaluation workflow](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-datasets). The script does not invoke your deployed Trail Guide Agent. `MODEL_NAME` selects the judge model, not the model that generated the saved responses. To assess a changed prompt or agent, first generate updated responses and register them under a new dataset version.
+
 ### Evaluators
 
 You'll use Microsoft Foundry's built-in quality evaluators:
@@ -260,7 +257,7 @@ You'll use Microsoft Foundry's built-in quality evaluators:
 | **Relevance** | Response addresses query | 1-5 score | Validate query-response alignment |
 | **Groundedness** | Factual accuracy | 1-5 score | Ensure reliable information |
 
-All evaluators use the configured judge model as an LLM judge and return. The examples below use GPT-5.1:
+All evaluators use the configured judge model as an LLM judge and return the following results. Example output below uses GPT-5.1; your deployment and scores may differ:
 
 - **Score**: 1-5 scale (5 = excellent)
 - **Label**: Pass/Fail based on threshold (default: 3)
@@ -403,14 +400,9 @@ Execute the complete evaluation pipeline with one command.
 
     > **Note**: Evaluation runtime varies based on dataset size, model capacity, regional demand, and quota. For 89 items, 15-60+ minutes is not unusual, and constrained environments can take longer. If the script remains in `polling for completion` without an error, the cloud evaluation is usually still running.
 
-    > **Tip**: For an initial smoke test, evaluate a smaller dataset first so you can validate authentication, dataset upload, evaluator setup, and scoring in about two minutes instead of waiting for the full 89-item run:
-    > ```powershell
-    > $rows = Get-Content data/trail_guide_evaluation_dataset.jsonl -Head 5
-    > Set-Content data/trail_guide_evaluation_dataset.jsonl -Value $rows -Encoding utf8
-    > ```
-    > Restore the full dataset with `git restore data/trail_guide_evaluation_dataset.jsonl`. The script uploads the dataset as version `1` and Foundry refuses to reuse a name and version with different contents, so bump `dataset_version` in the script when you switch back to the full set.
+    > **Tip**: For an initial smoke test, create a separate UTF-8 JSONL file containing five complete records. In `src/evaluators/evaluate_agent.py`, point `dataset_path` to this file and choose a distinct `dataset_name`, such as `trail-guide-smoke-test`. Keep the original dataset unchanged and restore the script's full-dataset settings afterward. Whenever dataset contents change, use a new `dataset_version`; otherwise, the script can reuse the previously uploaded data. Smoke-test runtime also depends on capacity and quota.
 
-    > **Note**: If this first run fails during dataset upload with `('Connection aborted.', ConnectionResetError(10054, ...))`, the role assignment from `azd up` has not finished propagating. Wait a minute and run the script again.
+    > **Note**: If the first upload fails immediately after `azd up`, allow time for role assignments to propagate and retry. A `ConnectionResetError(10054)` can also indicate a network or proxy problem; it does not by itself identify a permissions issue.
 
 1. **Commit the results file**
 
@@ -432,6 +424,8 @@ Execute the complete evaluation pipeline with one command.
 ### Automate with GitHub Actions
 
 The evaluation script integrates with GitHub Actions to automatically run evaluations on pull requests that modify agent code, and post results as a PR comment.
+
+This demonstrates automating the saved-response evaluation. An agent-code change triggers the workflow but does not regenerate the dataset. The workflow reports quality scores; it does not reject a change solely because a score is below the reporting threshold.
 
 1. **Uncomment the PR trigger in the workflow**
 
@@ -459,7 +453,7 @@ The evaluation script integrates with GitHub Actions to automatically run evalua
       workflow_dispatch:
     ```
 
-    Save the file and commit this workflow change before creating the test pull request. If you skip this step, the workflow will not start automatically for PRs.
+    Save the file, commit it, and push the workflow change to `main` before testing. Manual dispatch requires the workflow to be present on the default branch.
 
 1. **Configure Azure authentication**
 
@@ -635,7 +629,7 @@ The evaluation script integrates with GitHub Actions to automatically run evalua
 
     Once the workflow completes, a comment is posted to your PR with:
     - Evaluation scores and pass rates for each criterion
-    - Full log output in a collapsible section
+    - Evaluation summary in a collapsible section (full execution logs remain in Actions)
     - Link to detailed results in the Microsoft Foundry portal
 
 ### Review results in Azure portal
@@ -670,7 +664,7 @@ Document your findings and create an analysis report.
     New-Item -ItemType File -Path experiments/automated/evaluation_analysis.md
     ```
 
-1. Add your evaluation analysis:
+1. Add your evaluation analysis. The numbers and conclusions below are illustrative: replace them with your actual item count, judge deployment, runtime, scores, and findings.
 
     ```markdown
     # Cloud Evaluation Analysis: Trail Guide Agent
@@ -678,8 +672,8 @@ Document your findings and create an analysis report.
     ## Evaluation Summary
     
     Evaluated: 89 test cases  
-    Time: ~10 minutes  
-    Scoring: GPT-5.1 as an LLM judge (1-5 scale)
+    Time: [Your measured runtime]
+    Scoring: [Your judge deployment] as an LLM judge (1-5 scale)
     
     | Evaluator | Average Score | Pass Rate | Assessment |
     |-----------|---------------|-----------|------------|
@@ -715,7 +709,7 @@ Document your findings and create an analysis report.
     
     - **Scales** to hundreds/thousands of items efficiently
     - **Consistent** scoring criteria across all evaluations
-    - **Fast** turnaround (10 minutes for 89 items)
+    - **Asynchronous** execution (runtime depends on model capacity and quota)
     - **Repeatable** and trackable over time
     - **CI/CD ready** for integration into deployment pipelines
     - **Detailed reasoning** provided for each score
@@ -732,9 +726,9 @@ Document your findings and create an analysis report.
     
     ## Next Steps
     
-    1. Use automated evaluation as primary quality gate for agent changes
+    1. Generate fresh responses before evaluating agent changes
     2. Set up automated evaluation in CI/CD pipeline
-    3. Establish alerting thresholds (e.g., intent_resolution < 4.0 fails deployment)
+    3. Define and implement a quality gate before using scores to block deployments
     4. Schedule regular evaluations to track quality over time
     5. Investigate and address patterns in failed evaluations
     ```
@@ -754,9 +748,9 @@ Explore how different evaluator configurations affect scoring and identify optim
 
 ### Experiment with threshold adjustments
 
-1. Modify `src/evaluators/evaluate_agent.py` to test different pass/fail thresholds.
+1. In `retrieve_and_display_results` in `src/evaluators/evaluate_agent.py`, locate the `v >= 3` calculation. Change the reporting cutoff and matching summary labels together. This changes the locally calculated pass rates, not the evaluator's scores or portal labels.
 
-1. Rerun evaluation with stricter thresholds (e.g., 4.0 instead of 3.0).
+1. Compare reporting at stricter cutoffs (e.g., 4.0 instead of 3.0). If you rerun evaluation, allow for variation in LLM-judge scores.
 
 1. Document impact on pass rates and false positive/negative tradeoffs.
 
@@ -770,13 +764,13 @@ Create `experiments/automated/threshold_analysis.md` with:
 
 ### Investigation goal
 
-Compare evaluation results between GPT-5.1 and another lower-cost regional model, if one is available in your environment, to understand quality-cost tradeoffs for your specific use case.
+Compare saved responses from your baseline model and another lower-cost regional model, if one is available in your environment, to understand quality-cost tradeoffs for your specific use case.
 
 ### Run evaluation on responses from an alternate regional model
 
 1. Generate 89 responses from a lower-cost model that is available in your region for the same queries.
 
-1. Run cloud evaluation on both sets.
+1. Run cloud evaluation on both sets using the same judge deployment and criteria. Point `dataset_path` to the appropriate JSONL file and give each response set a distinct dataset name or version so an existing upload is not reused.
 
 1. Compare quality scores to quantify the quality-cost tradeoff.
 
@@ -830,7 +824,7 @@ The resources you provisioned continue to bill after the exercise ends. When you
 
 **Symptom**: `remote unpack failed: index-pack failed` when pushing.
 
-**Resolution**: The clone is shallow. Run `git fetch --unshallow`, then push again.
+**Resolution**: Check the preceding Git error for the cause. Run `git rev-parse --is-shallow-repository`; if it returns `true`, run `git fetch --unshallow` and retry. Otherwise, check connectivity and confirm that `origin` points to your own repository.
 
 ### Evaluation taking longer than expected
 
@@ -849,7 +843,7 @@ The resources you provisioned continue to bill after the exercise ends. When you
 
 **Resolution**:
 - Run `az login` to refresh Azure credentials
-- Verify the service principal has the **Foundry User** role at the CognitiveServices account scope — this role has `Microsoft.CognitiveServices/*` wildcard data actions required for `AIServices/agents/write`. `Foundry Developer` alone is **not sufficient**
+- Verify the service principal has the **Foundry User** role at the CognitiveServices account scope, as assigned above. A management-plane role alone does not establish access to the dataset and evaluation APIs
 - Check `AZURE_AI_PROJECT_ENDPOINT` in `.env` file is correct and includes `/api/projects/<project>`
 - If the first run happens immediately after `azd up`, wait 1-2 minutes and retry once so the role assignment can propagate
 
@@ -861,6 +855,12 @@ The resources you provisioned continue to bill after the exercise ends. When you
 - Run `az account show --query "{subscription:id, tenant:tenantId}" -o table` and confirm the tenant matches the subscription that contains your Foundry resources
 - If the app or service principal was created in the wrong tenant, recreate it in the correct tenant and update `AZURE_TENANT_ID` in GitHub Secrets
 - Recreate any federated credentials on the app registration after recreating the app or service principal
+
+### OIDC client assertion expires (`AADSTS700024`)
+
+**Symptom**: A long-running workflow fails while acquiring a token with `Client assertion is not within its valid time range`.
+
+**Resolution**: This concerns the assertion used for sign-in, not evaluation quality. Obtain a fresh OIDC sign-in before retrying authenticated operations. If an evaluation was already submitted, inspect that run in Foundry before starting another. Increasing an Entra access-token lifetime does not extend an assertion issued by GitHub; see [configurable token lifetimes](https://learn.microsoft.com/entra/identity-platform/configurable-token-lifetimes) for what those policies control.
 
 ### OIDC login fails on PR workflows (`AADSTS700213`)
 

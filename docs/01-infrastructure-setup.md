@@ -14,13 +14,15 @@ This exercise takes approximately **20 minutes**.
 
 ## Introduction
 
-In this exercise, you'll set up the foundational infrastructure needed for developing and deploying generative AI applications. You'll use the Azure Developer CLI (azd) to provision a Microsoft Foundry hub and project, along with supporting resources like Application Insights for monitoring.
+In this exercise, you'll set up the foundational infrastructure needed for developing and deploying generative AI applications. You'll use the Azure Developer CLI (azd) to provision a Microsoft Foundry resource and project, along with supporting resources like Application Insights for monitoring.
 
 You'll authenticate with Azure, provision all required cloud resources, and install the necessary Python dependencies. This will prepare your environment for building AI agents and applications in subsequent labs.
 
 ## Set up the environment
 
 All steps in this lab will be performed using Visual Studio Code and its integrated terminal.
+
+Complete [Lab 00: Prerequisites](00-prerequisites.md), including the required azd extension and terminal setup, before continuing, if not already.
 
 ### Create repository from template
 
@@ -100,12 +102,12 @@ You'll use the Azure Developer CLI to deploy all required Azure resources using 
     - **Log Analytics Workspace** - Collects logs and telemetry data
     - **Application Insights** - Monitors agent performance and usage
 
-    > **Note**: The core components you'll use are the Foundry hub and Project. The default template currently suggests GPT-5.1, but model availability varies by region and over time.
+    > **Note**: The core components you'll use are the Foundry resource and project. The template currently deploys `gpt-5-mini`, but model availability varies by region and over time.
 
 1. Create a `.env` file with the environment variables:
 
     ```powershell
-    azd env get-values > .env
+    azd env get-values | Out-File .env -Encoding utf8
     ```
     
     > ⚠️ **Important – File Encoding**
@@ -133,7 +135,7 @@ Install the required Python packages to work with Microsoft Foundry in your appl
 
     ```powershell
     python -m venv .venv
-    .venv/Scripts/Activate.ps1
+    .venv\Scripts\Activate.ps1
     ```
 
 1. Install the required dependencies:
@@ -160,7 +162,7 @@ Add the required agent configuration to your environment variables.
     MODEL_NAME="<model_name>"
     ```
 
-    > **Note**: Set `MODEL_NAME` to the deployed chat model you want to use in your environment. For example, if you kept the template default and it is available in your region, you can use `gpt-5.1`.
+    > **Note**: Set `MODEL_NAME` to the deployment name from `AZURE_OPENAI_DEPLOYMENT_NAMES` in your `.env` file (`gpt-5-mini` with the current template default), not to an undeployed model from the catalog.
 
 1. Save the file.
 

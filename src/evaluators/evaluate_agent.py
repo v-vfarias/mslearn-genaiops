@@ -35,8 +35,8 @@ dataset_name          = "trail-guide-evaluation-dataset"
 dataset_version       = "1"
 
 # The script writes a plain-text summary here when it finishes.
-# This file is committed to the branch so the GitHub Actions workflow
-# can read it and post results as a PR comment — no re-running needed.
+# The GitHub Actions workflow reads the summary generated in its own run
+# and posts it as a PR comment.
 RESULTS_FILE = Path("evaluation_results.txt")
 
 if not endpoint:
@@ -292,8 +292,7 @@ def retrieve_and_display_results(eval_object, run):
 
     Scores are on a 1-5 scale; a score >= 3 is considered a pass.
 
-    The written file is intended to be committed to the branch so the
-    GitHub Actions workflow can read it without re-running the evaluation.
+    The GitHub Actions workflow reads the written file from its own run.
 
     Returns the raw list of output items for any further inspection.
     """
@@ -393,12 +392,12 @@ def retrieve_and_display_results(eval_object, run):
     # Write to file so the GitHub Actions 'comment' job can read it directly
     RESULTS_FILE.write_text(summary, encoding="utf-8")
     print(f"\n  Results saved to {RESULTS_FILE}")
-    print(f"  Commit this file so the GitHub Actions workflow can read it.")
 
     # Emit report_url as a GitHub Actions step output when running in CI
     report_url = getattr(run, "report_url", None) or (
         f"{endpoint.rstrip('/')}/evaluations/{eval_object.id}/runs/{run.id}"
     )
+    print(f"\n  Report URL: {report_url}")
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a", encoding="utf-8") as gh_out:
@@ -431,7 +430,7 @@ def main() -> None:
         print(f"\nNext steps:")
         print(f"  1. Review detailed results in Azure AI Foundry portal")
         print(f"  2. Analyze patterns in successful and failed evaluations")
-        print(f"  3. Commit {RESULTS_FILE} and push so the PR workflow can use it")
+        print(f"  3. Keep {RESULTS_FILE} as a record of this evaluation")
 
     except Exception as e:
         error_message = (
